@@ -1,0 +1,295 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex"><title>MGN RADAR · Seoul pop-ups</title>
+<style>
+body{background:#FAF6F3;color:#2B2532;font:16px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;margin:0}main{max-width:560px;margin:auto;padding:24px}button,a.action{min-height:44px;display:inline-flex;align-items:center;justify-content:center}a.action{background:#EE5D8C;color:white;border-radius:12px;padding:0 18px;text-decoration:none;margin:5px}button{background:white;border:1px solid #E7DEE8;border-radius:8px;padding:0 12px}li{background:white;border-radius:12px;margin:12px 0;padding:16px;list-style:none}ul{padding:0}footer{margin-top:28px;color:#7C7488}a{color:#C43C6B}[hidden]{display:none!important}
+</style></head><body><main>
+<nav><button id="en">English</button> <button id="zh">中文</button></nav>
+<h1 id="headline">Seoul pop-ups, shared with you</h1><p id="sentence">Your friend shared this from MGN RADAR, the pop-up guide for visitors to Seoul.</p><p id="unavailable" hidden></p><p id="date"></p><ul id="stops"></ul>
+<a class="action" id="ios" href="https://apps.apple.com/app/id6800588245">Download on the App Store</a>
+<a class="action" id="android" href="https://play.google.com/store/apps/details?id=com.mgnradar.seoulpopups">Get it on Google Play</a>
+<a class="action" id="open" hidden>Already have the app? Open this in MGN RADAR</a>
+<p id="nothing">Nothing happened? Open this page in your browser.</p><p id="hint" hidden></p>
+<footer><span id="footer">This page counts opens and button taps, noting the phone type, the browser language, the app it was opened in and, for taps, the page language. No cookies, and nothing is stored in your browser.</span> <a id="privacy" href="https://junssam14-gif.github.io/mgn-radar-legal/privacy.html">Privacy policy</a></footer>
+</main><script>
+"use strict";
+const SHARE_CODE_RE = /^[0-9a-hjkmnp-tv-z]{10}$/;
+const SHARE_CODE_ALPHABET = '0123456789acdeghjkmnpqrstvwxyz';
+const SHARE_PAGE_BASE = 'https://junssam14-gif.github.io/mgn-radar-legal/s/';
+function shareCode(v) {
+    if (typeof v !== 'string')
+        return null;
+    const c = v.toLowerCase();
+    return SHARE_CODE_RE.test(c) ? c : null;
+}
+function codeFromBytes(bytes) {
+    if (!(bytes instanceof Uint8Array))
+        return null;
+    let s = '';
+    for (const b of bytes) {
+        if (b < 240)
+            s += SHARE_CODE_ALPHABET[b % 30];
+        if (s.length === 10)
+            return s;
+    }
+    return null;
+}
+/**
+ * A code the app itself could have made (codeFromBytes). The wire format also
+ * allows b and f, but only generated codes go into a Google Play referrer: the
+ * Facebook SDK in the app forwards any install referrer containing "fb" to
+ * Meta, and the generator alphabet has neither letter.
+ */
+function generatedCode(v) {
+    const c = shareCode(v);
+    return c && [...c].every((ch) => SHARE_CODE_ALPHABET.includes(ch)) ? c : null;
+}
+function shareUrl(code) {
+    const c = shareCode(code);
+    return c ? SHARE_PAGE_BASE + '?c=' + c + '&openExternalBrowser=1' : null;
+}
+function openInAppUrl(code) {
+    const c = shareCode(code);
+    return c ? 'seoulpopups:///?c=' + c : null;
+}
+function codeFromPath(path) {
+    if (typeof path !== 'string')
+        return null;
+    const m = path.match(/[?&]c=([^&#]*)/);
+    if (!m)
+        return null;
+    try {
+        return shareCode(decodeURIComponent(m[1]));
+    }
+    catch {
+        return null;
+    }
+}
+function langTag(tag) {
+    if (typeof tag !== 'string')
+        return null;
+    const [first, ...rest] = tag.split(/[-_]/);
+    const lang = first.toLowerCase();
+    if (!/^[a-z]{2,3}$/.test(lang))
+        return null;
+    if (lang !== 'zh')
+        return lang;
+    const script = rest.find((x) => /^(hans|hant)$/i.test(x));
+    if (script)
+        return 'zh-' + (script.toLowerCase() === 'hant' ? 'Hant' : 'Hans');
+    const region = rest.find((x) => /^[a-z]{2}$/i.test(x));
+    return ('zh-' +
+        (region && ['TW', 'HK', 'MO'].includes(region.toUpperCase())
+            ? 'Hant'
+            : 'Hans'));
+}
+function object(v) {
+    return v && typeof v === 'object' ? v : {};
+}
+function langProfile(input) {
+    const p = object(input);
+    const uiLang = p.uiLang === 'zh-Hans' ? 'zh-Hans' : 'en';
+    const uiLangSource = p.pref === 'en' || p.pref === 'zh-Hans' ? 'manual' : 'device';
+    const deviceLang = langTag(p.deviceTag);
+    return {
+        uiLang,
+        uiLangSource,
+        ...(deviceLang ? { deviceLang } : {}),
+        stamp: uiLang + '|' + uiLangSource + '|' + (deviceLang ?? ''),
+    };
+}
+function parseInstallReferrer(raw) {
+    if (typeof raw !== 'string' || raw === '' || raw === 'null')
+        return null;
+    let text = raw;
+    if (!text.includes('=') && /%3d/i.test(text)) {
+        try {
+            text = decodeURIComponent(text);
+        }
+        catch {
+            return { via: 'other' };
+        }
+    }
+    const values = Object.create(null);
+    for (const part of text.split('&')) {
+        const i = part.indexOf('=');
+        if (i < 0)
+            continue;
+        const k = part.slice(0, i);
+        if (Object.prototype.hasOwnProperty.call(values, k))
+            continue;
+        const v = part.slice(i + 1);
+        try {
+            values[k] = decodeURIComponent(v);
+        }
+        catch {
+            values[k] = v;
+        }
+    }
+    if (values.utm_source === 'radar_share') {
+        const code = shareCode(values.utm_content);
+        return code ? { via: 'share', code } : { via: 'other' };
+    }
+    return values.utm_source === 'google-play' && values.utm_medium === 'organic'
+        ? { via: 'organic' }
+        : { via: 'other' };
+}
+function detectPlatform(ua) {
+    return typeof ua !== 'string'
+        ? 'web'
+        : /iPhone|iPad|iPod/.test(ua)
+            ? 'ios'
+            : ua.includes('Android')
+                ? 'android'
+                : 'web';
+}
+function detectInApp(ua) {
+    if (typeof ua !== 'string')
+        return null;
+    if (ua.includes('MicroMessenger/'))
+        return 'wechat';
+    if (ua.includes('KAKAOTALK'))
+        return 'kakaotalk';
+    if (/(^|[\s;(])Line\//.test(ua))
+        return 'line';
+    if (ua.includes('Instagram'))
+        return 'instagram';
+    if (/FBAN|FBAV|FB_IAB/.test(ua))
+        return 'facebook';
+    if (/WAiOS\/|WA4A\//.test(ua))
+        return 'whatsapp';
+    if (ua.includes('; wv)') ||
+        (detectPlatform(ua) === 'ios' && !ua.includes('Safari/')))
+        return 'other';
+    return null;
+}
+function pageLang(navLang, linkLang) {
+    const t = langTag(navLang);
+    return t === 'en'
+        ? 'en'
+        : t?.startsWith('zh')
+            ? 'zh-Hans'
+            : linkLang === 'zh-Hans'
+                ? 'zh-Hans'
+                : 'en';
+}
+function storeUrl(os, input) {
+    const p = object(input);
+    // No kind yet (the page is still looking the link up, or the lookup failed):
+    // a neutral campaign, so an early tap on a plan is not filed under pop-ups.
+    const campaign = p.kind === undefined || p.kind === null
+        ? null
+        : p.kind === 'plan'
+            ? 'plan'
+            : 'popup';
+    if (os === 'android') {
+        const base = 'https://play.google.com/store/apps/details?id=com.mgnradar.seoulpopups';
+        const c = generatedCode(p.code);
+        return c
+            ? base +
+                '&referrer=' +
+                encodeURIComponent('utm_source=radar_share&utm_medium=share&utm_campaign=' +
+                    (campaign ?? 'share') +
+                    '&utm_content=' +
+                    c)
+            : base;
+    }
+    if (os === 'ios') {
+        const base = 'https://apps.apple.com/app/id6800588245';
+        return typeof p.applePt === 'string' && /^[0-9]{1,20}$/.test(p.applePt)
+            ? base +
+                '?pt=' +
+                p.applePt +
+                '&ct=share_' +
+                (campaign ? campaign + '_' : '') +
+                (p.lang === 'zh-Hans' ? 'zh' : 'en') +
+                '&mt=8'
+            : base;
+    }
+    return null;
+}
+function webEvent(event, input) {
+    if (!input || typeof input !== 'object')
+        return null;
+    const p = object(input);
+    const code = shareCode(p.code);
+    if (!code ||
+        !['view', 'store_tap', 'open_tap'].includes(event) ||
+        (event === 'store_tap' && p.store !== 'ios' && p.store !== 'android'))
+        return null;
+    return {
+        action: 'event',
+        code,
+        event,
+        platform: ['ios', 'android', 'web'].includes(p.platform)
+            ? p.platform
+            : null,
+        lang: p.lang === 'en' || p.lang === 'zh-Hans' ? p.lang : null,
+        browserLang: langTag(p.browserLang),
+        inApp: [
+            'wechat',
+            'kakaotalk',
+            'line',
+            'instagram',
+            'facebook',
+            'whatsapp',
+            'other',
+        ].includes(p.inApp)
+            ? p.inApp
+            : null,
+        ...(event === 'store_tap' ? { store: p.store } : {}),
+    };
+}
+
+const config = {"url":"https://xkykpcjbnlihreikqonu.supabase.co","key":"eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InhreWtwY2pibmxpaHJlaWtxb251Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODQyNzM0NjcsImV4cCI6MjA5OTg0OTQ2N30.kRlTl6ssPqsdLF6x3Axie04s_EcbdT3PwOg2WiLtWbs","applePt":""};
+const strings = {
+ en:{title:'MGN RADAR · Seoul pop-ups',generic:'Seoul pop-ups, shared with you',plan:'A day of Seoul pop-ups, planned for you',popup:'A Seoul pop-up worth the trip',sentence:'Your friend shared this from MGN RADAR, the pop-up guide for visitors to Seoul.',date:'Plan for {date}',tba:'Dates to be announced',stationExit:'{station} Station, Exit {exit}',station:'{station} Station',ios:'Download on the App Store',android:'Get it on Google Play',open:'Already have the app? Open this in MGN RADAR',nothing:'Nothing happened? Open this page in your browser.',hint:'In WeChat, tap ··· at the top right and choose “Open in browser”, then tap the button again.',unavailable:'This link is no longer available. You can still get the app below.',footer:'This page counts opens and button taps, noting the phone type, the browser language, the app it was opened in and, for taps, the page language. No cookies, and nothing is stored in your browser.',privacy:'Privacy policy'},
+ 'zh-Hans':{title:'MGN RADAR · 首尔快闪店',generic:'朋友分享给你的首尔快闪店',plan:'为你安排好的首尔快闪店一日行程',popup:'值得专程去逛的首尔快闪店',sentence:'你的朋友通过 MGN RADAR 分享了这条内容。MGN RADAR 是为来首尔的游客准备的快闪店指南。',date:'{date} 的行程',tba:'日期待公布',stationExit:'{station}站 {exit}号出口',station:'{station}站',ios:'前往 App Store 下载',android:'前往 Google Play 下载',open:'已安装应用？在 MGN RADAR 中打开',nothing:'没有反应？请在浏览器中打开本页面。',hint:'在微信中，请点击右上角的 ···，选择“在浏览器打开”，然后再点一次按钮。',unavailable:'此链接已失效。你仍然可以在下方下载应用。',footer:'本页面统计打开次数和按钮点击次数，并记录手机类型、浏览器语言、打开页面所用的应用，以及点击时的页面语言。不使用 Cookie，也不会在你的浏览器中保存任何内容。',privacy:'隐私政策'}
+};
+const el = id => document.getElementById(id);
+// One pass, function replacer: values from the database are never read as $-patterns or as placeholders.
+const fill = (text, values) => text.replace(/\{(date|station|exit)\}/g, (match, key) => String(values[key] ?? match));
+const code = codeFromPath(location.search), platform = detectPlatform(navigator.userAgent), inApp = detectInApp(navigator.userAgent);
+// All page state lives here; render() only reads it.
+const state = {lang: pageLang(navigator.language, null), selected: false, view: null, unavailable: false, hint: false};
+const endpoint = config.url + '/functions/v1/share-link';
+const headers = {'Content-Type':'application/json', apikey:config.key, Authorization:'Bearer ' + config.key};
+function render() {
+ const {lang, view} = state;
+ const s = strings[lang]; document.documentElement.lang = lang; document.title = s.title;
+ el('headline').textContent = view ? s[view.kind] : s.generic;
+ for (const id of ['sentence','ios','android','open','nothing','hint','unavailable','footer','privacy']) el(id).textContent = s[id];
+ el('unavailable').hidden = !state.unavailable; el('hint').hidden = !state.hint;
+ el('date').textContent = view && view.kind === 'plan' && view.planDate ? fill(s.date,{date:view.planDate}) : '';
+ el('ios').hidden = platform === 'android'; el('android').hidden = platform === 'ios'; el('open').hidden = !code;
+ const kind = view?.kind;
+ el('android').href = storeUrl('android',{code,kind,lang});
+ el('ios').href = storeUrl('ios',{code,kind,lang,applePt:config.applePt});
+ if (code) el('open').href = openInAppUrl(code);
+ const list = el('stops'); list.replaceChildren();
+ for (const popup of view?.popups || []) {
+   const li = document.createElement('li');
+   const name = lang === 'zh-Hans' && popup.zh?.name || popup.name;
+   const hours = lang === 'zh-Hans' && popup.zh?.hours || popup.hours;
+   const dates = popup.datesTba ? s.tba : [popup.startDate,popup.endDate].filter(Boolean).join(' – ');
+   const station = popup.subwayStation ? (popup.subwayExit ? fill(s.stationExit,{station:popup.subwayStation,exit:popup.subwayExit}) : fill(s.station,{station:popup.subwayStation})) : '';
+   for (const part of [name,popup.neighborhood,dates,hours,station]) if (part) { const div = document.createElement('div'); div.textContent = part; li.appendChild(div); }
+   list.appendChild(li);
+ }
+}
+// Taps carry the language shown at that moment; the view carries none (the
+// link's own language is stored with the link).
+function event(name,store,lang) { if (!config.url || !config.key || !code) return; const body = webEvent(name,{code,platform,lang,browserLang:navigator.language,inApp,store}); if (!body) return; if (name === 'view') delete body.lang; void fetch(endpoint,{method:'POST',headers,body:JSON.stringify(body),keepalive:true}).catch(()=>{}); }
+function tapped() { if (inApp === 'wechat') { state.hint = true; render(); } }
+el('en').onclick = () => { state.selected = true; state.lang = 'en'; render(); };
+el('zh').onclick = () => { state.selected = true; state.lang = 'zh-Hans'; render(); };
+for (const id of ['ios','android']) el(id).addEventListener('click',() => { event('store_tap',id,state.lang); tapped(); });
+el('open').addEventListener('click',() => { event('open_tap',undefined,state.lang); tapped(); });
+render();
+// Counted once, as soon as the page loads, so closing it before the lookup
+// returns still counts.
+event('view');
+if (config.url && config.key && code) {
+ const controller = new AbortController(), timer = setTimeout(()=>controller.abort(),4000);
+ fetch(endpoint,{method:'POST',headers,body:JSON.stringify({action:'get',code}),signal:controller.signal}).then(async response => { if (response.status === 404) { state.unavailable = true; render(); } else if (response.status === 200) { const view = await response.json(); state.view = view; if (!state.selected && view.lang === 'zh-Hans') state.lang = pageLang(navigator.language,view.lang); render(); } }).catch(()=>{}).finally(()=>{ clearTimeout(timer); });
+}
+</script></body></html>
